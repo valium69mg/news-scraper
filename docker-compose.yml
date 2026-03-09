@@ -8,12 +8,24 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmqctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   redis:
     image: redis:7
     container_name: redis
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   news_fetcher:
     build:
@@ -31,13 +43,21 @@ services:
       - MAX_RETRIES=3
       - DEFAULT_RETRY_DELAY=30
     depends_on:
-      - rabbitmq
-      - redis
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import sys; sys.exit(0)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   news_fetcher_worker:
     build:
       context: ./news_fetcher
-    container_name: news_fetcher_celery_worker
+    container_name: news_fetcher_worker
     command: celery -A src.config.celery_config.celery_app worker --loglevel=info --concurrency=1
     environment:
       - GOOGLE_URL=https://news.google.com/rss/search?q=
@@ -49,6 +69,67 @@ services:
       - MAX_RETRIES=3
       - DEFAULT_RETRY_DELAY=30
     depends_on:
-      - news_fetcher
-      - redis
-      - rabbitmq
+      news_fetcher:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  news_scraper_consumer:
+    build:
+      context: ./news_scraper
+    container_name: news_scraper_consumer
+    command: python -m src.consumer.rss_consumer
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - ORIGIN_QUEUE_NAME=rss_articles
+      - DESTINY_QUEUE_NAME=rss_articles_enriched
+      - REDIS_BROKER_URL=redis://redis:6379/2
+      - REDIS_BACKEND_URL=redis://redis:6379/3
+      - MAX_RETRIES=3
+      - DEFAULT_RETRY_DELAY=30
+      - RATE_LIMIT=10/s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import sys; sys.exit(0)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  news_scraper_worker:
+    build:
+      context: ./news_scraper
+    container_name: news_scraper_worker
+    command: celery -A src.config.celery_config.celery_app worker --loglevel=info --concurrency=1
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - ORIGIN_QUEUE_NAME=rss_articles
+      - DESTINY_QUEUE_NAME=rss_articles_enriched
+      - REDIS_BROKER_URL=redis://redis:6379/2
+      - REDIS_BACKEND_URL=redis://redis:6379/3
+      - MAX_RETRIES=3
+      - DEFAULT_RETRY_DELAY=30
+      - RATE_LIMIT=10/s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import sys; sys.exit(0)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
