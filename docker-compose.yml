@@ -1,0 +1,54 @@
+services:
+  rabbitmq:
+    image: "rabbitmq:3-management"
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+
+  redis:
+    image: redis:7
+    container_name: redis
+    ports:
+      - "6379:6379"
+
+  news_fetcher:
+    build:
+      context: ./news_fetcher
+    container_name: news_fetcher
+    ports:
+      - "8000:8000"
+    environment:
+      - GOOGLE_URL=https://news.google.com/rss/search?q=
+      - RATE_LIMIT=1/s
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - QUEUE_NAME=rss_articles
+      - REDIS_BROKER_URL=redis://redis:6379/0
+      - REDIS_BACKEND_URL=redis://redis:6379/1
+      - MAX_RETRIES=3
+      - DEFAULT_RETRY_DELAY=30
+    depends_on:
+      - rabbitmq
+      - redis
+
+  news_fetcher_worker:
+    build:
+      context: ./news_fetcher
+    container_name: news_fetcher_celery_worker
+    command: celery -A src.config.celery_config.celery_app worker --loglevel=info --concurrency=1
+    environment:
+      - GOOGLE_URL=https://news.google.com/rss/search?q=
+      - RATE_LIMIT=1/s
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - QUEUE_NAME=rss_articles
+      - REDIS_BROKER_URL=redis://redis:6379/0
+      - REDIS_BACKEND_URL=redis://redis:6379/1
+      - MAX_RETRIES=3
+      - DEFAULT_RETRY_DELAY=30
+    depends_on:
+      - news_fetcher
+      - redis
+      - rabbitmq
